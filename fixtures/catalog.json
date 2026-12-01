@@ -1,0 +1,12 @@
+{
+  "item": "bronze-handle",
+  "parent": 0,
+  "submission": "winter-lab",
+  "reason": "虚构金属件的初次扫描",
+  "files": [
+    {"path":"scan/handle.dat","classification":"scan","display":"合成原始扫描"},
+    {"path":"preview/shape.xyz","classification":"preview","display":"教学用模型坐标","derived_from":"scan/handle.dat"},
+    {"path":"preview/intro.txt","classification":"preview","display":"预览说明","derived_from":"scan/handle.dat"},
+    {"path":"provenance/origin.json","classification":"provenance","display":"档案来源说明"}
+  ]
+}
