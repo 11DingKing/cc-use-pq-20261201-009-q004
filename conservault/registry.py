@@ -10,7 +10,8 @@ from pathlib import Path
 from . import codec as c
 from .files import safeio
 
-VERSION = 902
+VERSION = 903
+LEGACY_VERSIONS = (902,)
 DB = "catalog.sqlite"
 
 
@@ -67,7 +68,7 @@ class Registry:
         db = self.open(create=True)
         try:
             value = db.execute("PRAGMA user_version").fetchone()[0]
-            c.required(value in (0, VERSION), "wrong_database", "保管目录的数据库版本无效")
+            c.required(value in (0, *LEGACY_VERSIONS, VERSION), "wrong_database", "保管目录的数据库版本无效")
             db.execute("PRAGMA journal_mode=WAL")
             schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
             db.executescript("BEGIN IMMEDIATE;\n" + schema)

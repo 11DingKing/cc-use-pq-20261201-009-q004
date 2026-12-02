@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import codec as c
+from . import receiver as receiver_station
 from .collections import accessions, chronicle, condition, diagnosis, exposure, handoff, permissions, reclaim
-from .collections import reconcile, scrub, staff, transfers, tray
+from .collections import reconcile, relay as relay_collection, scrub, staff, transfers, tray
 from .files import checkpoint, compare_index, custody, describe, safeio
 from .files.vault import PACKET_LIMIT, Vault
 from .registry import Registry
@@ -152,6 +153,50 @@ ACTIONS = {
                              (CODE,), "查看交付尝试是否已经确认"),
     "custody-proof": Action(lambda t, v, a: custody.describe_record(t, a.actor, a.code),
                             (CODE,), "提取交付指纹和必要的监管历史"),
+    "studio-identity": Action(lambda t, v, a: relay_collection.studio_identity(t, v, a.actor),
+                              (), "生成或核对发送方交换凭据", "write"),
+    "receiver-register": Action(lambda t, v, a: relay_collection.register_receiver(
+                                    t, a.actor, a.code, a.credential, a.name),
+                                (CODE, Flag("--credential", required=True, type=Path),
+                                 Flag("--name", type=arg_type(c.text(160)))),
+                                "预先核实并登记指定接收方凭据", "write"),
+    "receiver-list": Action(lambda t, v, a: relay_collection.list_receivers(t, a.actor, a.after or "", a.limit),
+                           (NEXT_CODE, LIM), "列出已登记接收方"),
+    "receiver-set": Action(lambda t, v, a: relay_collection.set_receiver_enabled(
+                               t, a.actor, a.code, not a.disable),
+                           (CODE, Flag("--disable", action="store_true")),
+                           "启用或停用接收方凭据", "write"),
+    "handover-open": Action(lambda r, v, a, n: relay_collection.open_handover(
+                               r, v, a.actor, a.code, a.export, a.receiver, a.purpose,
+                               a.directory, n),
+                           (CODE, Flag("--export", required=True, type=IDENTIFIER),
+                            Flag("--receiver", required=True, type=IDENTIFIER),
+                            Flag("--purpose", required=True, type=NOTE), FOLDER),
+                           "向指定接收方发起交接并送出交付包", "external"),
+    "handover-withdraw": Action(lambda r, v, a, n: relay_collection.withdraw(
+                                r, v, a.actor, a.code, a.reason, a.directory, n),
+                            (CODE, Flag("--reason", required=True, type=NOTE), FOLDER),
+                            "等待收讫时撤回本次交接并送达撤回通知", "external"),
+    "handover-collect": Action(lambda t, v, a: relay_collection.collect(
+                                   t, v, a.actor, a.directory),
+                               (FOLDER,), "核验收回目录中的受理证明与撤回确认", "write"),
+    "handover-ingest": Action(lambda t, v, a: relay_collection.ingest_path(
+                                  t, a.actor, a.document),
+                              (Flag("--document", required=True, type=Path),),
+                              "核对并入账单个对方文书", "write"),
+    "handover-status": Action(lambda t, v, a: relay_collection.status(t, a.actor, a.code),
+                              (CODE,), "核对交接、本地移交、收讫与撤回状态"),
+    "handover-documents": Action(lambda t, v, a: relay_collection.documents(t, a.actor, a.code),
+                                 (CODE,), "查阅双方交换过的全部可核实文书"),
+    "handover-receipt": Action(lambda t, v, a: relay_collection.receipt_view(t, a.actor, a.code),
+                               (CODE,), "出示绑定本次文件、接收方与用途的受理证明"),
+    "handover-list": Action(lambda t, v, a: relay_collection.listing(
+                                t, a.actor, export_id=a.export, state=a.state,
+                                after=a.after or "", limit=a.limit),
+                            (NEXT_CODE, LIM, Flag("--export", type=IDENTIFIER),
+                             Flag("--state", choices=("offered", "local_delivered", "received",
+                                                       "withdrawing", "pending_check", "withdrawn"))),
+                            "按交付包或状态查询跨馆交接"),
     "verify-copy": Action(verify_copy, (CODE, SOURCE), "核对外部副本与原交付"),
     "worklist": Action(lambda t, v, a: chronicle.worklist(t, a.actor, a.item, a.after or "", a.limit),
                        (ITEM, NEXT_CODE, LIM), "查询指定材料的交付准备与移交记录"),
@@ -214,6 +259,26 @@ def parser():
     verify_file = modes.add_parser("verify-packet", help="凭已核实的交付指纹检查离线文件")
     SOURCE.add(verify_file)
     verify_file.add_argument("digest", type=DIGEST)
+    receiver = modes.add_parser("receiver", help="接收馆工作站：凭据、离线核验与受理证明")
+    receiver.add_argument("--root", required=True, type=Path, help="接收馆独立工作台目录")
+    r_actions = receiver.add_subparsers(dest="r_action", required=True)
+    r_init = r_actions.add_parser("init", help="开设接收馆并生成预先核实的身份凭据")
+    r_init.add_argument("credential", type=IDENTIFIER)
+    r_init.add_argument("--name", required=True, type=arg_type(c.text(160)))
+    r_init.add_argument("--studio-credential", type=Path,
+                        help="通过可信途径取得的发送方公开凭据文件")
+    r_actions.add_parser("credential", help="输出本工作站的公开身份凭据")
+    r_pin = r_actions.add_parser("pin-studio", help="预置或更新发送方公开凭据")
+    r_pin.add_argument("--credential", required=True, type=Path)
+    r_inspect = r_actions.add_parser("inspect", help="离线检查邀约文件但不出具证明")
+    r_inspect.add_argument("--offer", required=True, type=Path)
+    r_inspect.add_argument("--credential", type=IDENTIFIER)
+    r_accept = r_actions.add_parser("accept", help="离线核验实际文件并出具签名受理证明")
+    r_accept.add_argument("--offer", required=True, type=Path)
+    r_accept.add_argument("--credential", type=IDENTIFIER)
+    r_ack = r_actions.add_parser("withdraw-ack", help="处理撤回通知并返回到达确认与顺序证据")
+    r_ack.add_argument("--withdraw", required=True, type=Path)
+    r_actions.add_parser("ledger", help="查看接收馆处理台账")
     vault = modes.add_parser("vault", help="操作本地保管仓")
     vault.add_argument("--root", required=True, type=Path)
     actions = vault.add_subparsers(dest="action", required=True)
@@ -235,6 +300,8 @@ def execute(args, now):
         return checkpoint.inspect(args.source, args.sha256)
     if args.mode == "verify-packet":
         return custody.verify(args.source, args.digest)
+    if args.mode == "receiver":
+        return receiver_station.dispatch(args, now)
     registry = Registry(args.root)
     vault = Vault(args.root)
     if args.action == "init":

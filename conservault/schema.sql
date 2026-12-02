@@ -93,3 +93,74 @@ CREATE TABLE IF NOT EXISTS scrub_member (
   length INTEGER NOT NULL, verdict TEXT CHECK(verdict IN ('verified','unhealthy','held')),
   inspected INTEGER, condition INTEGER REFERENCES condition(id), PRIMARY KEY(run,digest)
 ) STRICT;
+
+-- 跨馆交接：预先核实的指定接收方身份凭据（Ed25519 公钥）
+CREATE TABLE IF NOT EXISTS relay_receiver (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+  registered_at INTEGER NOT NULL,
+  registered_by TEXT NOT NULL REFERENCES staff(name),
+  note TEXT NOT NULL DEFAULT ''
+) STRICT;
+
+-- 一次交接 engagement：编号与本地移交尝试 handoff.id 相同，绑定出口、接收方、用途与目录
+CREATE TABLE IF NOT EXISTS relay_handover (
+  id TEXT PRIMARY KEY,
+  export TEXT NOT NULL REFERENCES export(id),
+  handoff_id TEXT NOT NULL UNIQUE REFERENCES handoff(id),
+  receiver TEXT NOT NULL REFERENCES relay_receiver(id),
+  purpose TEXT NOT NULL,
+  directory_device TEXT NOT NULL,
+  directory_inode TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_digest TEXT NOT NULL,
+  file_length INTEGER NOT NULL,
+  manifest TEXT NOT NULL,
+  offer_doc TEXT NOT NULL,
+  offer_hash TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('offered','local_delivered','received','withdrawing','pending_check','withdrawn')),
+  ordering TEXT NOT NULL DEFAULT 'none' CHECK(ordering IN ('none','active','before_withdrawal_proven','after_withdrawal','awaiting_order_evidence','withdrawal_acknowledged')),
+  opened_by TEXT NOT NULL REFERENCES staff(name),
+  opened_at INTEGER NOT NULL,
+  withdraw_at INTEGER,
+  withdraw_reason TEXT,
+  withdraw_seq INTEGER,
+  withdraw_doc TEXT,
+  withdraw_hash TEXT,
+  withdraw_ack_id TEXT,
+  withdraw_reached_at INTEGER,
+  receipt_id TEXT,
+  receipt_hash TEXT,
+  receipt_seen_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  CHECK((withdraw_at IS NULL) = (withdraw_seq IS NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS relay_handover_by_export ON relay_handover(export,id);
+CREATE INDEX IF NOT EXISTS relay_handover_by_receiver ON relay_handover(receiver,id);
+
+-- 两边实际交换过的全部可核实文书；被拒绝的材料也原样留存备查
+CREATE TABLE IF NOT EXISTS relay_document (
+  id INTEGER PRIMARY KEY,
+  handover TEXT REFERENCES relay_handover(id),
+  direction TEXT NOT NULL CHECK(direction IN ('outbound','inbound')),
+  kind TEXT NOT NULL CHECK(kind IN ('offer','withdraw','receipt','withdraw-ack','unknown')),
+  doc_id TEXT NOT NULL,
+  seq INTEGER,
+  file_name TEXT NOT NULL,
+  doc_hash TEXT NOT NULL,
+  raw TEXT NOT NULL,
+  signer_credential TEXT,
+  signer_public TEXT,
+  signature_valid INTEGER NOT NULL DEFAULT 0 CHECK(signature_valid IN (0,1)),
+  binding_ok INTEGER NOT NULL DEFAULT 0 CHECK(binding_ok IN (0,1)),
+  verdict TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '{}',
+  ingested_at INTEGER NOT NULL,
+  UNIQUE(direction,kind,doc_id),
+  UNIQUE(file_name,doc_hash)
+) STRICT;
+CREATE INDEX IF NOT EXISTS relay_document_by_handover ON relay_document(handover,id);
+CREATE INDEX IF NOT EXISTS relay_document_by_kind ON relay_document(kind,verdict);
